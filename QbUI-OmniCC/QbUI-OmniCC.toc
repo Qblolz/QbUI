@@ -3,7 +3,7 @@
 ## Notes: Applies OmniCC cooldown text settings (configurable)
 ## Version: 0.1.0
 ## Author: Qb
-## Dependencies: QbUI
+## Dependencies: QbUI, OmniCC
 ## X-Category: Interface Enhancements
 
 OmniCC.lua

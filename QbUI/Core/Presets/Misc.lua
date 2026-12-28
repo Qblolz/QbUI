@@ -3,6 +3,8 @@ local ADDON_NAME, ns = ...
 local core = ns.core
 
 local FRAME_SCALE = 1.2
+local FSTACK_SCALE = 1.5
+local fstackAttempts = 0
 
 local SCALED_FRAMES = {
     "QuestLogFrame",
@@ -13,7 +15,6 @@ local SCALED_FRAMES = {
     "PlayerTalentFrame",
     "AchievementFrame",
     "LookingForGuildFrame",
-    "PVPUIFrame",
     "PVEFrame",
     "PetJournalParent",
     "EncounterJournal",
@@ -25,6 +26,9 @@ local SCALED_FRAMES = {
     "InspectFrame",
     "ReforgingFrame",
     "ItemSocketingFrame",
+    "FriendsFrame",
+    "SettingsPanel",
+    "MacroFrame",
 }
 
 local TOOLTIPS = {
@@ -45,10 +49,41 @@ local function ResizeTooltip(tooltip)
 end
 
 local function ApplyFrameScale()
-    for _, name in ipairs(SCALED_FRAMES) do
-        local frame = _G[name]
-        if frame then
+    for index = 1, #SCALED_FRAMES do
+        local frame = _G[SCALED_FRAMES[index]]
+        if frame and frame.SetScale then
             frame:SetScale(FRAME_SCALE)
+        end
+    end
+end
+
+local function SetupTooltips()
+    for index = 1, #TOOLTIPS do
+        local tooltip = _G[TOOLTIPS[index]]
+        if tooltip and tooltip.HookScript and not tooltip.__qbuiMiscHooked then
+            tooltip.__qbuiMiscHooked = true
+            tooltip:HookScript("OnShow", ResizeTooltip)
+        end
+    end
+end
+
+local function SetupFrameStack()
+    local tooltip = _G.FrameStackTooltip
+    if not tooltip then
+        if fstackAttempts < 10 and C_Timer and C_Timer.After then
+            fstackAttempts = fstackAttempts + 1
+            C_Timer.After(1, SetupFrameStack)
+        end
+        return
+    end
+
+    if not tooltip.__qbuiScaled then
+        tooltip.__qbuiScaled = true
+        tooltip:SetScale(FSTACK_SCALE)
+        if tooltip.HookScript then
+            tooltip:HookScript("OnShow", function(self)
+                self:SetScale(FSTACK_SCALE)
+            end)
         end
     end
 end
@@ -59,23 +94,23 @@ local function SetupOnce()
     end
     setupDone = true
 
-    for _, name in ipairs(TOOLTIPS) do
-        local tooltip = _G[name]
-        if tooltip and tooltip.HookScript then
-            tooltip:HookScript("OnShow", ResizeTooltip)
-        end
-    end
+    SetupTooltips()
+    SetupFrameStack()
 
     local eventFrame = CreateFrame("Frame")
     eventFrame:RegisterEvent("ADDON_LOADED")
     eventFrame:SetScript("OnEvent", function()
-        ApplyFrameScale()
+        core:RunOutOfCombat(function()
+            ApplyFrameScale()
+            SetupTooltips()
+            SetupFrameStack()
+        end)
     end)
 end
 
 local function ReapplyWatchFrame()
     local watchFrame = _G.WatchFrame
-    if watchFrame then
+    if watchFrame and watchFrame.SetScale then
         watchFrame:SetScale(FRAME_SCALE)
     end
 end

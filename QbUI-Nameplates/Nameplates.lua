@@ -2,218 +2,257 @@ local ADDON_NAME, ns = ...
 
 local core = LibStub("AceAddon-3.0"):GetAddon("QbUI")
 
-local L = setmetatable({
-    ["Nameplates"] = "Неймплейты",
-    ["Enable module"] = "Включить модуль",
-    ["Nameplate scale"] = "Масштаб неймплейтов",
-}, { __index = function(_, key) return key end })
-ns.L = L
+-- Nameplates on this client:
+--
+--   * nameplates are rendered by C++ and inactive until the client is switched
+--     to the "new" nameplate mode. That switch is a CVar, nameplateEnableNew,
+--     exposed in Blizzard's own options as the InterfaceOptionsNamePlatePanel
+--     NewNamePlate checkbox.
+--   * while nameplateEnableNew = 0, C_NamePlate.GetNamePlates() stays empty,
+--     NAME_PLATE_* events never reach addons and the nameplate scale CVars are
+--     inert.
+--   * after nameplateEnableNew = 1 the C_NamePlate API and the NAME_PLATE_*
+--     events work, and the scale CVars become effective:
+--     nameplateGlobalScale (0.5-1.5), nameplateHorizontalScale (1-2),
+--     nameplateVerticalScale (1-3), nameplateSelectedScale (1-2).
+--
+-- The module keeps the CVar on, then drives those CVars. It never touches
+-- individual nameplate frames, so nothing here can taint or break in combat.
+-- Totem nameplate icons live in the standalone TotemNameplates addon.
 
-local defaults = {
-    enabled = true,
-    scale = 0.83,
+local NEW_CVAR = "nameplateEnableNew"
+local STYLE_CVAR = "nameplateStyle"
+local FORCE_NAME_CVAR = "nameplateForceShowUnitName"
+
+local FALLBACK_STYLES = {
+    [0] = "Modern",
+    [1] = "Thin",
+    [2] = "Block",
+    [3] = "Health focus",
+    [4] = "Cast focus",
+    [5] = "Legacy",
+    [6] = "Classic",
 }
+
+local L = setmetatable({}, { __index = function(_, key) return key end })
+ns.L = L
 
 local Nameplates = core:RegisterModule({
     id = ADDON_NAME,
-    name = L["Nameplates"],
-    defaults = defaults,
+    name = "Nameplates",
+    defaults = {
+        enabled = true,
+        enableNew = true,
+        alwaysShowName = true,
+        style = 6, -- Classic: flat bar, classic border, name above, level shown
+        globalScale = 1.0,
+        selectedScale = 1.0,
+        horizontalScale = 1.0,
+        verticalScale = 1.0,
+    },
 })
 
-local MAX_PLATES = 200
-local SCAN_RATE = 0.05
+Nameplates.plateEvents = 0
 
-local Plates = {}
-local PlateChildren = {}
-
-local scanner = CreateFrame("Frame")
-scanner:Hide()
-
-
-local function ResetPoint(Plate, Region, Point, RelFrame, ...)
-    if RelFrame == Plate then
-        Region:SetPoint(Point, Plates[Plate], ...)
-    end
+local function hasAPI()
+    return C_NamePlate and C_NamePlate.GetNamePlates ~= nil
 end
 
-local function ReparentChildren(Plate, Visual, List, ...)
-    for Index = 1, select("#", ...) do
-        local Child = select(Index, ...)
-        if Child and Child ~= Visual and Child:GetParent() == Plate then
-            local LevelOffset = Child:GetFrameLevel() - Plate:GetFrameLevel()
-            Child:SetParent(Visual)
-            Child:SetFrameLevel(Visual:GetFrameLevel() + LevelOffset)
-            List[#List + 1] = Child
-        end
+local function setCvar(name, value)
+    if GetCVar(name) == nil then
+        return false
     end
+    local current = tonumber(GetCVar(name))
+    if current == nil or math.abs(current - value) > 0.0001 then
+        SetCVar(name, tostring(value))
+    end
+    return true
 end
 
-local function ReparentRegions(Plate, Visual, List, ...)
-    for Index = 1, select("#", ...) do
-        local Region = select(Index, ...)
-        if Region then
-            Region:SetParent(Visual)
-            List[#List + 1] = Region
-        end
+local function setStringCvar(name, value)
+    if GetCVar(name) == nil then
+        return false
     end
+    if GetCVar(name) ~= value then
+        SetCVar(name, value)
+    end
+    return true
 end
-
-local function SetupVisual(Plate)
-    local Visual = Plates[Plate]
-    local Children = PlateChildren[Plate]
-    if not Visual or not Children or Children.done then
-        return
-    end
-
-    pcall(function()
-        ReparentChildren(Plate, Visual, Children, Plate:GetChildren())
-        ReparentRegions(Plate, Visual, Children, Plate:GetRegions())
-    end)
-
-    if #Children > 0 then
-        Children.done = true
-    end
-end
-
-local function ApplyScale(Plate)
-    local Visual = Plates[Plate]
-    if Visual then
-        Visual:SetScale(Nameplates.settings.scale or 1)
-    end
-end
-
-local function PlateOnShow(self)
-    local Visual = Plates[self]
-    if not Visual then
-        return
-    end
-
-    SetupVisual(self)
-
-    if not Visual.hasSize then
-        local Width, Height = self:GetSize()
-        if Width and Width > 0 and Height and Height > 0 then
-            Visual:SetSize(Width, Height)
-            Visual.hasSize = true
-        end
-    end
-
-    Visual:Show()
-    ApplyScale(self)
-
-    local Children = PlateChildren[self]
-    if Children then
-        for Index = 1, #Children do
-            local Region = Children[Index]
-            for Point = 1, Region:GetNumPoints() do
-                ResetPoint(self, Region, Region:GetPoint(Point))
-            end
-        end
-    end
-end
-
-local function PlateOnHide(self)
-    local Visual = Plates[self]
-    if Visual then
-        Visual:Hide()
-    end
-end
-
-local function PlateAdd(Plate)
-    local Visual = CreateFrame("Frame", nil, Plate)
-    Plates[Plate] = Visual
-
-    Visual:Hide()
-    Visual:SetPoint("CENTER", Plate, "CENTER", 0, 0)
-    Visual:SetSize(Plate:GetSize())
-    if Visual:GetWidth() > 0 then
-        Visual.hasSize = true
-    end
-
-    local Children = {}
-    PlateChildren[Plate] = Children
-
-    SetupVisual(Plate)
-    ApplyScale(Plate)
-
-    if Visual.EnableDrawLayer then
-        Visual:EnableDrawLayer("HIGHLIGHT")
-    end
-
-    Plate:HookScript("OnShow", PlateOnShow)
-    Plate:HookScript("OnHide", PlateOnHide)
-    if Plate:IsVisible() then
-        PlateOnShow(Plate)
-    end
-end
-
-local function PlatesScan()
-    for Index = 1, MAX_PLATES do
-        local Plate = _G["NamePlate"..Index]
-        if Plate then
-            if not Plates[Plate] then
-                PlateAdd(Plate)
-            else
-                local Children = PlateChildren[Plate]
-                if Children and not Children.done and Plate:IsVisible() then
-                    SetupVisual(Plate)
-                end
-            end
-        end
-    end
-end
-
-local nextScan = 0
-scanner:SetScript("OnUpdate", function(_, elapsed)
-    nextScan = nextScan - elapsed
-    if nextScan > 0 then
-        return
-    end
-    nextScan = SCAN_RATE
-
-    PlatesScan()
-    for Plate in pairs(Plates) do
-        ApplyScale(Plate)
-    end
-end)
-
 
 function Nameplates:Apply()
-    scanner:Show()
-    for Plate in pairs(Plates) do
-        ApplyScale(Plate)
+    if not self.settings.enabled then
+        return
     end
+
+    local settings = self.settings
+    -- Carry over the old single "scale" key if it is still present.
+    if not settings.migrated then
+        settings.migrated = true
+        if type(settings.scale) == "number" and settings.scale ~= 1 and settings.globalScale == 1 then
+            settings.globalScale = math.max(0.5, math.min(1.5, settings.scale))
+        end
+        settings.scale = nil
+    end
+
+    if GetCVar(NEW_CVAR) == nil then
+        if not self.warnedMissingCvar then
+            self.warnedMissingCvar = true
+            core:PrintError("CVar nameplateEnableNew does not exist on this client - the module cannot do anything.")
+        end
+        return
+    end
+
+    if settings.enableNew and GetCVar(NEW_CVAR) ~= "1" then
+        SetCVar(NEW_CVAR, "1")
+        core:Print("New nameplate mode enabled. /reload once so the client rebuilds its nameplates.")
+    elseif not settings.enableNew and GetCVar(NEW_CVAR) == "1" then
+        SetCVar(NEW_CVAR, "0")
+        core:Print("New nameplate mode disabled. /reload once so the client rebuilds its nameplates.")
+    end
+
+    setCvar(STYLE_CVAR, settings.style)
+    setCvar("nameplateGlobalScale", settings.globalScale)
+    setCvar("nameplateSelectedScale", settings.selectedScale)
+    setCvar("nameplateHorizontalScale", settings.horizontalScale)
+    setCvar("nameplateVerticalScale", settings.verticalScale)
+    setStringCvar(FORCE_NAME_CVAR, settings.alwaysShowName and "1" or "0")
 end
 
 function Nameplates:Disable()
-    scanner:Hide()
-    for Plate in pairs(Plates) do
-        local Visual = Plates[Plate]
-        if Visual then
-            Visual:SetScale(1)
-        end
+    setStringCvar(FORCE_NAME_CVAR, "0")
+end
+
+local function statusText()
+    if not hasAPI() then
+        return "C_NamePlate is not available on this client."
     end
+    if GetCVar(NEW_CVAR) ~= "1" then
+        return "New nameplates: OFF (nameplateEnableNew = 0). Enable them above, then /reload."
+    end
+    local count = 0
+    local ok, plates = pcall(C_NamePlate.GetNamePlates)
+    if ok and type(plates) == "table" then
+        count = #plates
+    end
+    return string.format("New nameplates: ON. Plates: %d. Events since load: %d.", count, Nameplates.plateEvents)
+end
+
+local function styleValues()
+    local values = {}
+    for i = 0, 6 do
+        values[tostring(i)] = _G["NAMEPLATE_STYLE_OPTION_" .. i] or FALLBACK_STYLES[i] or tostring(i)
+    end
+    return values
+end
+
+local function scaleOption(text, key, order, minValue, maxValue)
+    return core:Option(Nameplates, key, {
+        type = "range",
+        name = text,
+        order = order,
+        min = minValue,
+        max = maxValue,
+        step = 0.05,
+        width = "full",
+    })
 end
 
 function Nameplates:GetOptions()
     return {
         type = "group",
         name = self.name,
+        desc = "Includes CVar nameplateEnableNew. Without it the client keeps the old nameplates: "
+            .. "GetNamePlates() is empty, NAME_PLATE_* events do not fire and the scale sliders below do nothing.",
         args = {
             enabled = core:Option(self, "enabled", {
                 type = "toggle",
-                name = L["Enable module"],
+                name = "Enable module",
                 order = 1,
                 width = "full",
             }),
-            scale = core:Option(self, "scale", {
-                type = "range",
-                name = L["Nameplate scale"],
+            enableNew = core:Option(self, "enableNew", {
+                type = "toggle",
+                name = "New nameplates",
                 order = 2,
-                min = 0.3,
-                max = 1.5,
-                step = 0.01,
+                width = "full",
             }),
+            alwaysShowName = core:Option(self, "alwaysShowName", {
+                type = "toggle",
+                name = "Always show name",
+                desc = "By default the new nameplates only draw the mob name for your current target. "
+                    .. "This sets nameplateForceShowUnitName, so every enemy plate keeps its name.",
+                order = 2.25,
+                width = "full",
+            }),
+            style = {
+                type = "select",
+                name = "Style",
+                desc = "CVar nameplateStyle - the client's own nameplate skins. Classic (6) is the flat bar "
+                    .. "with the classic border, name above the bar and level shown; Legacy (5) keeps the modern "
+                    .. "bar but colors the name. Applied instantly, no reload.",
+                order = 2.5,
+                width = "full",
+                values = styleValues(),
+                get = function() return tostring(self.settings.style or 6) end,
+                set = function(_, value)
+                    self.settings.style = tonumber(value)
+                    core:ApplyModule(self)
+                end,
+            },
+            globalScale = scaleOption("Global scale", "globalScale", 3, 0.5, 1.5),
+            selectedScale = scaleOption("Selected scale", "selectedScale", 4, 1.0, 2.0),
+            horizontalScale = scaleOption("Horizontal scale", "horizontalScale", 5, 1.0, 2.0),
+            verticalScale = scaleOption("Vertical scale", "verticalScale", 6, 1.0, 3.0),
+            status = {
+                type = "description",
+                name = statusText,
+                order = 7,
+                fontSize = "medium",
+            },
         },
     }
+end
+
+-- Diagnostics: /qbnp
+Nameplates.eventFrame = CreateFrame("Frame")
+Nameplates.eventFrame:SetScript("OnEvent", function()
+    Nameplates.plateEvents = Nameplates.plateEvents + 1
+end)
+for _, event in ipairs({ "NAME_PLATE_CREATED", "NAME_PLATE_UNIT_ADDED" }) do
+    pcall(Nameplates.eventFrame.RegisterEvent, Nameplates.eventFrame, event)
+end
+
+SLASH_QBNP1 = "/qbnp"
+SlashCmdList.QBNP = function(input)
+    input = strtrim((input or ""):lower())
+    if input == "on" then
+        SetCVar(NEW_CVAR, "1")
+    elseif input == "off" then
+        SetCVar(NEW_CVAR, "0")
+    end
+
+    print("|cff00ffffQbUI nameplates|r")
+    print("  " .. NEW_CVAR .. " = " .. tostring(GetCVar(NEW_CVAR)))
+    print("  C_NamePlate: " .. (hasAPI() and "yes" or "no"))
+    if hasAPI() then
+        local ok, plates = pcall(C_NamePlate.GetNamePlates)
+        print("  GetNamePlates(): " .. (ok and tostring(#plates) or "error"))
+        if C_NamePlate.GetNamePlateEnemySize then
+            local ok2, w, h = pcall(C_NamePlate.GetNamePlateEnemySize)
+            print("  enemy size: " .. (ok2 and tostring(w) .. "x" .. tostring(h) or "error"))
+        end
+        if C_NamePlate.GetNamePlateFriendlySize then
+            local ok3, w, h = pcall(C_NamePlate.GetNamePlateFriendlySize)
+            print("  friendly size: " .. (ok3 and tostring(w) .. "x" .. tostring(h) or "error"))
+        end
+    end
+    print("  NAME_PLATE_* events since load: " .. tostring(Nameplates.plateEvents))
+    local styleValue = tonumber(GetCVar(STYLE_CVAR))
+    print("  " .. STYLE_CVAR .. " = " .. tostring(GetCVar(STYLE_CVAR))
+        .. " (" .. (styleValue and styleValues()[tostring(math.floor(styleValue))] or "?") .. ")")
+    print("  CVars: global=" .. tostring(GetCVar("nameplateGlobalScale"))
+        .. " selected=" .. tostring(GetCVar("nameplateSelectedScale"))
+        .. " horizontal=" .. tostring(GetCVar("nameplateHorizontalScale"))
+        .. " vertical=" .. tostring(GetCVar("nameplateVerticalScale")))
+    print("  " .. statusText())
 end

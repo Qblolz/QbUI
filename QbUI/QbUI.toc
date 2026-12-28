@@ -18,8 +18,6 @@ Libs\AceConfig-3.0\AceConfig-3.0.xml
 Core\Core.lua
 Core\Preset.lua
 Core\Presets\Scale.lua
-Core\Presets\Frames.lua
-Core\Presets\UnitFrames.lua
+Core\Presets\Misc.lua
 Core\Presets\Chat.lua
 Core\Presets\CVars.lua
-Core\Presets\Misc.lua

@@ -1,0 +1,10 @@
+## Interface: 50400
+## Title: QbUI: Diminishing Returns
+## Notes: Applies the Qb DiminishingReturns preset
+## Version: 0.1.0
+## Author: Qb
+## Dependencies: QbUI, DiminishingReturns
+## X-Category: Interface Enhancements
+
+Preset.lua
+DiminishingReturns.lua

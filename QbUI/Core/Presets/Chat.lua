@@ -1,19 +1,21 @@
 local ADDON_NAME, ns = ...
 
 local CHAT_FONT_SIZE = 16
+local DEFAULT_ALPHA = DEFAULT_CHATFRAME_ALPHA or 0.25
 
-local CHAT_POSITION = {
-    window = 1,
-    point = "BOTTOMLEFT",
-    x = 0.015253,
-    y = 0.038737,
-    width = 608.000061,
-    height = 175.574066,
-}
-
-local CHAT_TABS = {
+-- Mirrors WTF\Account\QBIFRE\Reborn\Qb\chat-cache.txt
+-- Snapshot date: 2026-10-22
+-- alpha is stored in the cache as a 0..255 value.
+-- Tab order follows the DOCKED values from the cache: main chat dock with
+-- "Группа" as the only undocked window.
+local CHAT_WINDOWS = {
     {
-        name = "General",
+        name = "Общий",
+        alpha = 153 / 255,
+        docked = true,
+        select = true,
+        position = { "BOTTOMLEFT", 0.015253, 0.038737 },
+        size = { 608.000061, 175.574066 },
         messages = {
             "SYSTEM", "SYSTEM_NOMENU", "SAY", "EMOTE", "YELL", "OFFICER",
             "MONSTER_SAY", "MONSTER_YELL", "MONSTER_EMOTE", "MONSTER_WHISPER",
@@ -21,10 +23,13 @@ local CHAT_TABS = {
             "IGNORED", "BG_HORDE", "BG_ALLIANCE", "BG_NEUTRAL", "COMBAT_FACTION_CHANGE",
             "SKILL", "LOOT", "MONEY", "CHANNEL", "ACHIEVEMENT", "TARGETICONS",
             "BN_WHISPER_INFORM", "BN_CONVERSATION", "BN_INLINE_TOAST_ALERT",
+            "BN_WHISPER_PLAYER_OFFLINE",
         },
     },
     {
-        name = "Combat Log",
+        name = "Журнал боя",
+        alpha = 130 / 255,
+        docked = true,
         messages = {
             "OPENING", "TRADESKILLS", "PET_INFO", "COMBAT_XP_GAIN",
             "COMBAT_HONOR_GAIN", "COMBAT_MISC_INFO",
@@ -32,6 +37,10 @@ local CHAT_TABS = {
     },
     {
         name = "Группа",
+        alpha = 119 / 255,
+        docked = false,
+        position = { "BOTTOMLEFT", 0.015253, 0.245863 },
+        size = { 445.536896, 171.391159 },
         messages = {
             "PARTY", "PARTY_LEADER", "RAID", "RAID_LEADER", "RAID_WARNING",
             "INSTANCE_CHAT", "INSTANCE_CHAT_LEADER",
@@ -39,13 +48,40 @@ local CHAT_TABS = {
     },
     {
         name = "Гильдия",
+        alpha = 119 / 255,
+        docked = true,
         messages = { "GUILD", "GUILD_ACHIEVEMENT" },
     },
     {
         name = "/w",
+        alpha = 104 / 255,
+        docked = true,
         messages = { "WHISPER", "CHANNEL", "BN_WHISPER" },
     },
+    {
+        name = "LFG",
+        alpha = 124 / 255,
+        docked = true,
+        messages = { "CHANNEL" },
+        channels = { "Мир" },
+    },
+    {
+        name = "LFG H",
+        alpha = 124 / 255,
+        docked = true,
+        messages = { "CHANNEL" },
+        channels = { "Мир(О)" },
+    },
+    {
+        name = "LFG A",
+        alpha = 132 / 255,
+        docked = true,
+        messages = { "CHANNEL" },
+        channels = { "Мир(А)" },
+    },
 }
+
+local channelRetryScheduled = false
 
 local function FindChatWindowByName(name)
     if not FCF_GetChatWindowInfo then
@@ -53,77 +89,169 @@ local function FindChatWindowByName(name)
     end
     for index = 1, NUM_CHAT_WINDOWS do
         local frame = _G["ChatFrame" .. index]
-        if frame and FCF_GetChatWindowInfo(index) == name then
-            return frame
+        if frame then
+            local ok, windowName = pcall(FCF_GetChatWindowInfo, index)
+            if ok and windowName == name then
+                return frame, index
+            end
         end
     end
     return nil
 end
 
-local function ApplyChatTabs()
-    for _, tab in ipairs(CHAT_TABS) do
-        local frame = FindChatWindowByName(tab.name)
-        if not frame and FCF_OpenNewWindow then
-            local created = FCF_OpenNewWindow(tab.name)
-            frame = created or FindChatWindowByName(tab.name)
-            if frame and FCF_SetWindowName then
-                FCF_SetWindowName(frame, tab.name)
-            end
+local function EnsureChatWindow(def)
+    local frame = FindChatWindowByName(def.name)
+    if not frame and FCF_OpenNewWindow then
+        local created = FCF_OpenNewWindow(def.name)
+        frame = created or FindChatWindowByName(def.name)
+        if frame and FCF_SetWindowName then
+            FCF_SetWindowName(frame, def.name)
         end
-        if frame then
-            if ChatFrame_RemoveAllMessageGroups then
-                ChatFrame_RemoveAllMessageGroups(frame)
-            end
-            if ChatFrame_AddMessageGroup then
-                for _, group in ipairs(tab.messages) do
-                    pcall(ChatFrame_AddMessageGroup, frame, group)
-                end
-            end
+    end
+    return frame
+end
+
+local function ApplyWindowStyle(frame, def)
+    if FCF_SetChatWindowFontSize then
+        FCF_SetChatWindowFontSize(nil, frame, CHAT_FONT_SIZE)
+    end
+    if FCF_SetWindowColor then
+        FCF_SetWindowColor(frame, 0, 0, 0)
+    end
+    if FCF_SetWindowAlpha then
+        FCF_SetWindowAlpha(frame, def.alpha or DEFAULT_ALPHA)
+    end
+    if FCF_SetLocked then
+        FCF_SetLocked(frame, true)
+    end
+    if FCF_SetUninteractable then
+        pcall(FCF_SetUninteractable, frame, false)
+    end
+end
+
+local function ApplyWindowMessages(frame, def)
+    if ChatFrame_RemoveAllMessageGroups then
+        ChatFrame_RemoveAllMessageGroups(frame)
+    end
+    if ChatFrame_AddMessageGroup then
+        for _, group in ipairs(def.messages or {}) do
+            pcall(ChatFrame_AddMessageGroup, frame, group)
         end
     end
 end
 
-local function ApplyChatFont()
-    if not FCF_SetChatWindowFontSize then
+local function HasChannel(frame, channel)
+    if not frame.channelList then
+        return false
+    end
+    for _, value in pairs(frame.channelList) do
+        if value == channel then
+            return true
+        end
+    end
+    return false
+end
+
+-- Only adds channels that are already joined, so the saved channel list is
+-- never wiped while a custom channel is still being joined on login.
+local function ApplyWindowChannels(frame, def)
+    if not ChatFrame_AddChannel then
         return
     end
-    for index = 1, NUM_CHAT_WINDOWS do
-        local frame = _G["ChatFrame" .. index]
+    for _, channel in ipairs(def.channels or {}) do
+        if not HasChannel(frame, channel) then
+            pcall(ChatFrame_AddChannel, frame, channel)
+        end
+    end
+end
+
+local function GetDockFrameCount()
+    if FCFDock_GetChatFrames and GENERAL_CHAT_DOCK then
+        local ok, frames = pcall(FCFDock_GetChatFrames, GENERAL_CHAT_DOCK)
+        if ok and frames then
+            return #frames
+        end
+    end
+    return 0
+end
+
+local function ApplyDocking(frame, def)
+    if def.docked then
+        if not frame.isDocked and FCF_DockFrame then
+            FCF_DockFrame(frame, GetDockFrameCount() + 1, false)
+        end
+    elseif frame.isDocked and FCF_UnDockFrame then
+        FCF_UnDockFrame(frame)
+    end
+end
+
+local function ApplyWindowGeometry(frame, def)
+    -- Chat positions and sizes are owned by EditMode/layout, not by QbUI.
+    return
+end
+
+local function EnsureChannels()
+    for _, def in ipairs(CHAT_WINDOWS) do
+        local frame = def.channels and FindChatWindowByName(def.name)
         if frame then
-            FCF_SetChatWindowFontSize(nil, frame, CHAT_FONT_SIZE)
+            ApplyWindowChannels(frame, def)
         end
     end
 end
 
-local function ApplyChatPosition()
-    local frame = _G["ChatFrame" .. CHAT_POSITION.window]
-    if not frame then
-        return
-    end
-    frame:ClearAllPoints()
-    frame:SetPoint(CHAT_POSITION.point,
-        CHAT_POSITION.x * GetScreenWidth(),
-        CHAT_POSITION.y * GetScreenHeight())
-    frame:SetSize(CHAT_POSITION.width, CHAT_POSITION.height)
-    frame:SetUserPlaced(true)
-    if FCF_SavePositionAndDimensions then
-        FCF_SavePositionAndDimensions(frame)
-    end
-end
-
-local function EnsureChatFrameAlpha()
-    local defaultAlpha = DEFAULT_CHATFRAME_ALPHA or 0.25
-    for index = 1, NUM_CHAT_WINDOWS do
-        local frame = _G["ChatFrame" .. index]
-        if frame and frame.oldAlpha == nil then
-            frame.oldAlpha = defaultAlpha
+local function ApplyChatWindows()
+    local frames = {}
+    for _, def in ipairs(CHAT_WINDOWS) do
+        local frame = EnsureChatWindow(def)
+        if frame then
+            frames[def.name] = frame
+            ApplyWindowStyle(frame, def)
+            ApplyWindowMessages(frame, def)
+            ApplyWindowChannels(frame, def)
         end
     end
+
+    for _, def in ipairs(CHAT_WINDOWS) do
+        local frame = frames[def.name]
+        if frame then
+            ApplyDocking(frame, def)
+        end
+    end
+
+    for _, def in ipairs(CHAT_WINDOWS) do
+        local frame = frames[def.name]
+        if frame and def.position then
+            ApplyWindowGeometry(frame, def)
+        end
+    end
+
+    local main = frames["Общий"]
+    if main and FCF_SelectDockFrame then
+        pcall(FCF_SelectDockFrame, main)
+    end
+
+    local group = frames["Группа"]
+    if group then
+        if not group.isDocked then
+            if FCF_SetTabPosition then
+                pcall(FCF_SetTabPosition, group, 0)
+            end
+            group:Show()
+            local tab = _G[group:GetName() .. "Tab"]
+            if tab then
+                tab:Show()
+            end
+        end
+    end
+
+    -- Custom channels can still be joining right after login, retry once.
+    if not channelRetryScheduled and ns.core and ns.core.ScheduleTimer then
+        channelRetryScheduled = true
+        ns.core:ScheduleTimer(function()
+            channelRetryScheduled = false
+            EnsureChannels()
+        end, 5)
+    end
 end
 
-ns.RegisterPreset("Preset-Chat", function()
-    EnsureChatFrameAlpha()
-    ApplyChatTabs()
-    ApplyChatFont()
-    ApplyChatPosition()
-end)
+ns.RegisterPreset("Preset-Chat", ApplyChatWindows)

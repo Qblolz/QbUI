@@ -1,70 +1,104 @@
 local ADDON_NAME, ns = ...
 
-local ELITE_TEXTURE = "Interface\\TargetingFrame\\UI-TargetingFrame-Elite"
-local RARE_ELITE_TEXTURE = "Interface\\TargetingFrame\\UI-TargetingFrame-Rare-Elite"
+-- Classic targeting-frame art: mirrored gold elite frame for the player,
+-- silver rare-elite frame for target and focus.
+local ELITE_GOLD = "Interface\\TargetingFrame\\UI-TargetingFrame-Elite"
+local ELITE_SILVER = "Interface\\TargetingFrame\\UI-TargetingFrame-Rare-Elite"
 
-local function ResolveFrameTexture(unitFrameName)
-    local unitFrame = _G[unitFrameName]
-    if unitFrame and unitFrame.borderTexture then
-        return unitFrame.borderTexture
-    end
-    local textureFrame = _G[unitFrameName .. "TextureFrame"]
-    if textureFrame then
-        local texture = textureFrame.texture or textureFrame.Texture
-        if texture then
-            return texture
-        end
-    end
-    return _G[unitFrameName .. "Texture"]
+-- ClassicUI uses this exact crop for the classic targeting-frame textures.
+local LEFT = 0.09375
+local RIGHT = 1
+local TOP = 0
+local BOTTOM = 0.78125
+
+local FRAMES = {
+	{ name = "PlayerFrame", texture = ELITE_GOLD, player = true },
+	{ name = "TargetFrame", texture = ELITE_SILVER },
+	{ name = "FocusFrame", texture = ELITE_SILVER },
+}
+
+local function GetOverlay(frame)
+	local texture = frame.QbUIEliteBorder
+	if not texture then
+		texture = frame:CreateTexture(nil, "BORDER", nil, 7)
+		texture:SetDrawLayer("BORDER", 7)
+		frame.QbUIEliteBorder = texture
+	end
+	return texture
 end
 
-local function ForceTexture(unitFrameName, texture)
-    local frameTexture = ResolveFrameTexture(unitFrameName)
-    if frameTexture and frameTexture.SetTexture then
-        frameTexture:SetTexture(texture)
-    end
+local function HideRegion(region)
+	if region and region.SetAlpha and region.Hide then
+		region:SetAlpha(0)
+		region:Hide()
+	end
 end
 
-local function HookTexture(unitFrameName, texture)
-    local frameTexture = ResolveFrameTexture(unitFrameName)
-    if not frameTexture or frameTexture.__qbuiEliteHooked then
-        return
-    end
-    frameTexture.__qbuiEliteHooked = true
-    hooksecurefunc(frameTexture, "SetTexture", function(self, value)
-        if value ~= texture then
-            self:SetTexture(texture)
-        end
-    end)
+local function ApplyFrame(entry)
+	local frame = _G[entry.name]
+	if not frame then
+		return
+	end
+
+	-- Hide the Dragonflight-era portrait dragon; the classic frame texture
+	-- replaces it completely.
+	HideRegion(frame.bossTexture)
+	if entry.player then
+		HideRegion(_G.PlayerFrameBossPortraitFrameTexture)
+	end
+
+	local texture = GetOverlay(frame)
+	texture:SetTexture(entry.texture)
+	if entry.player then
+		texture:SetTexCoord(RIGHT, LEFT, TOP, BOTTOM)
+		texture:ClearAllPoints()
+		texture:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+		texture:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+	else
+		texture:SetTexCoord(LEFT, RIGHT, TOP, BOTTOM)
+		texture:ClearAllPoints()
+		texture:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+		texture:SetSize(232, 100)
+	end
+	texture:SetVertexColor(1, 1, 1, 1)
+	texture:SetAlpha(1)
+	texture:SetDrawLayer("BORDER", 7)
+	texture:Show()
+	if entry.player and frame.state == "vehicle" then
+		texture:Hide()
+	end
 end
 
-local function Apply()
-    ForceTexture("PlayerFrame", ELITE_TEXTURE)
-    ForceTexture("TargetFrame", RARE_ELITE_TEXTURE)
-    ForceTexture("FocusFrame", RARE_ELITE_TEXTURE)
+local function HideRestingStatus()
+	HideRegion(_G.PlayerStatusTexture)
+	HideRegion(_G.PlayerRestGlow)
+	HideRegion(_G.PlayerAttackGlow)
+	HideRegion(_G.PlayerRestIcon)
+	HideRegion(_G.PlayerAttackIcon)
+	HideRegion(_G.PlayerStatusGlow)
+	if _G.PlayerFrame then
+		HideRegion(_G.PlayerFrame.StatusTexture)
+	end
 end
 
-local frame = CreateFrame("Frame")
-frame:RegisterEvent("ADDON_LOADED")
-frame:RegisterEvent("PLAYER_ENTERING_WORLD")
-frame:RegisterEvent("PLAYER_TARGET_CHANGED")
-frame:RegisterEvent("PLAYER_FOCUS_CHANGED")
-frame:SetScript("OnEvent", function(_, event, arg1)
-    if event == "ADDON_LOADED" then
-        if arg1 == ADDON_NAME then
-            UnitClassification = function()
-                return "rareelite"
-            end
-            HookTexture("PlayerFrame", ELITE_TEXTURE)
-            HookTexture("TargetFrame", RARE_ELITE_TEXTURE)
-            HookTexture("FocusFrame", RARE_ELITE_TEXTURE)
-            Apply()
-        end
-    elseif event == "PLAYER_ENTERING_WORLD" then
-        Apply()
-    elseif event == "PLAYER_TARGET_CHANGED" then
-        ForceTexture("TargetFrame", RARE_ELITE_TEXTURE)
-    elseif event == "PLAYER_FOCUS_CHANGED" then
-        ForceTexture("FocusFrame", RARE_ELITE_TEXTURE)
-    end
-end)
+local function ApplyAll()
+	for _, entry in ipairs(FRAMES) do
+		ApplyFrame(entry)
+	end
+	HideRestingStatus()
+end
+
+local eventFrame = CreateFrame("Frame")
+eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+eventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+eventFrame:RegisterEvent("PLAYER_FOCUS_CHANGED")
+eventFrame:RegisterEvent("PLAYER_UPDATE_RESTING")
+eventFrame:RegisterEvent("UNIT_CLASSIFICATION_CHANGED")
+eventFrame:SetScript("OnEvent", ApplyAll)
+
+if type(hooksecurefunc) == "function" then
+	hooksecurefunc("PlayerFrame_ToPlayerArt", ApplyAll)
+	hooksecurefunc("PlayerFrame_ToVehicleArt", ApplyAll)
+end
+
+ApplyAll()

@@ -1,0 +1,10 @@
+## Interface: 50400
+## Title: QbUI: Quartz
+## Notes: Quartz preset applied from QbUI
+## Version: 0.1.0
+## Author: Qb
+## Dependencies: QbUI, Quartz
+## X-Category: Interface Enhancements
+
+Preset.lua
+Quartz.lua

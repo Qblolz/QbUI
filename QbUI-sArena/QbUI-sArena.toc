@@ -1,0 +1,10 @@
+## Interface: 50400
+## Title: QbUI: sArena
+## Notes: Applies the Qb sArena Sirus Reborn preset
+## Version: 0.1.0
+## Author: Qb
+## Dependencies: QbUI, sArena_SirusReborn
+## X-Category: Interface Enhancements
+
+Preset.lua
+sArena.lua

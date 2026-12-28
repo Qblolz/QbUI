@@ -1,0 +1,9 @@
+## Interface: 50400
+## Title: QbUI: ButtonForge
+## Notes: Applies the Qb preset to ButtonForge (aligned with ClassicUI right action bars)
+## Version: 0.1.0
+## Author: Qb
+## Dependencies: QbUI, ButtonForge
+## X-Category: Interface Enhancements
+
+ButtonForge.lua

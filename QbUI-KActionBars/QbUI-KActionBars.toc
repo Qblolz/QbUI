@@ -1,0 +1,9 @@
+## Interface: 50400
+## Title: QbUI: KActionBars
+## Notes: ClassicUI-compatible port of !KActionBars
+## Version: 0.2.1
+## Author: Kader (original), QbUI port
+## Dependencies: QbUI, ClassicUI
+## X-Category: Interface Enhancements
+
+KActionBars.lua

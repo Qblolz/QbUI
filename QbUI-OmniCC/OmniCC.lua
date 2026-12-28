@@ -2,35 +2,7 @@ local ADDON_NAME, ns = ...
 
 local core = LibStub("AceAddon-3.0"):GetAddon("QbUI")
 
-local L = setmetatable({
-    ["OmniCC"] = "OmniCC",
-    ["Enable module"] = "Включить модуль",
-    ["Text"] = "Текст",
-    ["Show cooldown text"] = "Показывать текст перезарядки",
-    ["Scale text"] = "Масштабировать текст",
-    ["Font"] = "Шрифт",
-    ["Font face"] = "Гарнитура",
-    ["Font size"] = "Размер шрифта",
-    ["Font outline"] = "Обводка шрифта",
-    ["Finish effect"] = "Эффект завершения",
-    ["Timing"] = "Тайминги",
-    ["Min duration"] = "Мин. длительность",
-    ["Min size"] = "Мин. размер текста",
-    ["Min effect duration"] = "Мин. длительность эффекта",
-    ["Tenths duration"] = "Порог десятых",
-    ["MM:SS duration"] = "Порог ММ:СС",
-    ["Colors"] = "Цвета",
-    ["Soon"] = "Скоро",
-    ["Seconds"] = "Секунды",
-    ["Minutes"] = "Минуты",
-    ["Hours"] = "Часы",
-    ["Charging"] = "Заряды",
-    ["Scale"] = "Масштаб",
-    ["None"] = "Нет",
-    ["Blacklist"] = "Блэклист",
-    ["Enable blacklist"] = "Включить блэклист",
-    ["Patterns"] = "Шаблоны (по одному в строке)",
-}, { __index = function(_, key) return key end })
+local L = setmetatable({}, { __index = function(_, key) return key end })
 ns.L = L
 
 local OUTLINES = {
@@ -50,12 +22,14 @@ local STYLE_LABELS = {
     charging = "Charging",
 }
 
+-- Snapshot source: WTF\Account\QBIFRE\SavedVariables\QbUI.lua
+-- (QbUIDB.modules["QbUI-OmniCC"]), 2026-10-22.
 local defaults = {
     enabled = true,
     showText = true,
     scaleText = true,
-    fontFace = STANDARD_TEXT_FONT,
-    fontSize = 10,
+    fontFace = "Fonts\\FRIZQT___CYR.TTF",
+    fontSize = 14,
     fontOutline = "OUTLINE",
     effect = "none",
     minDuration = 2,
@@ -80,24 +54,23 @@ local OmniCCModule = core:RegisterModule({
     defaults = defaults,
 })
 
-OmniCCModule.settings = defaults
-
+-- Use the saved QbUIDB module settings (snapshotted from WTF) instead of
+-- replacing them with this table. Core:InitializeModules() fills any missing
+-- keys from defaults and keeps the table persistable.
 ns.module = OmniCCModule
 
 
-local function GetBaseGroup()
+local function GetBaseTheme()
     local OmniCC = _G.OmniCC
-    if not OmniCC or not OmniCC.sets then
+    if not OmniCC or not OmniCC.db or not OmniCC.db.profile then
         return
     end
-    local groupSettings = OmniCC.sets.groupSettings
-    if not groupSettings then
-        return
+
+    if OmniCC.GetDefaultTheme then
+        return OmniCC:GetDefaultTheme()
     end
-    if not groupSettings.base then
-        groupSettings.base = {}
-    end
-    return groupSettings.base
+
+    return OmniCC.db.profile.themes and OmniCC.db.profile.themes[DEFAULT]
 end
 
 
@@ -115,48 +88,67 @@ end
 
 local function ApplyBlacklist(module)
     local OmniCC = _G.OmniCC
-    if not OmniCC or not OmniCC.sets then
+    if not OmniCC or not OmniCC.db or not OmniCC.db.profile then
         return
     end
 
-    local groupSettings = OmniCC.sets.groupSettings
-    local groups = OmniCC.sets.groups
-    if not groupSettings or not groups then
+    local rules = OmniCC.db.profile.rules
+    if not rules then
         return
     end
 
-    local index = OmniCC:GetGroupIndex(BLACKLIST_GROUP_ID)
-    if not index then
-        OmniCC:AddGroup(BLACKLIST_GROUP_ID)
-        index = OmniCC:GetGroupIndex(BLACKLIST_GROUP_ID)
+    local rule
+    for _, value in ipairs(rules) do
+        if value.id == BLACKLIST_GROUP_ID then
+            rule = value
+            break
+        end
     end
-    if not index then
+
+    if not rule and OmniCC.AddRule then
+        rule = OmniCC:AddRule(BLACKLIST_GROUP_ID)
+    end
+    if not rule then
         return
     end
 
-    local group = groups[index]
-    local settings = groupSettings[BLACKLIST_GROUP_ID]
-    if not group or not settings then
-        return
+    rule.patterns = ParsePatterns(module.settings.blacklist)
+    rule.enabled = module.settings.useBlacklist and true or false
+
+    -- OmniCC 10 uses themes for rules. A blacklist rule must point at a theme
+    -- with text disabled; disabling the rule itself would make it not match.
+    local blacklistTheme = OmniCC.GetTheme and OmniCC:GetTheme(BLACKLIST_GROUP_ID)
+    if not blacklistTheme and OmniCC.AddTheme then
+        blacklistTheme = OmniCC:AddTheme(BLACKLIST_GROUP_ID, "QbUI Blacklist")
+    end
+    if blacklistTheme then
+        blacklistTheme.enableText = false
+        rule.theme = BLACKLIST_GROUP_ID
     end
 
-    group.rules = ParsePatterns(module.settings.blacklist)
-    group.enabled = module.settings.useBlacklist and true or false
-    settings.enabled = false
-
-    OmniCC:UpdateGroups()
+    if OmniCC.ReorderRules then
+        OmniCC:ReorderRules()
+    end
 end
 
 
 function OmniCCModule:Apply()
-    local base = GetBaseGroup()
+    -- QbUI initializes module settings during its own OnEnable. This module
+    -- can receive ADDON_LOADED/PLAYER_ENTERING_WORLD earlier, so wait until
+    -- the core has attached the saved QbUIDB table.
+    if not self.settings then
+        return
+    end
+
+    local base = GetBaseTheme()
     if not base then
         return
     end
 
+    local OmniCC = _G.OmniCC
     local settings = self.settings
 
-    base.enabled = settings.showText ~= false
+    base.enableText = settings.showText ~= false
     base.scaleText = settings.scaleText
     base.fontFace = settings.fontFace
     base.fontSize = settings.fontSize
@@ -168,30 +160,44 @@ function OmniCCModule:Apply()
     base.tenthsDuration = settings.tenthsDuration
     base.mmSSDuration = settings.mmSSDuration
 
-    base.styles = base.styles or {}
+    base.fontShadow = base.fontShadow or { r = 1, g = 1, b = 1, a = 0, x = 0, y = 0 }
+    base.anchor = base.anchor or "CENTER"
+    base.xOff = base.xOff or 0
+    base.yOff = base.yOff or 0
+    base.cooldownOpacity = base.cooldownOpacity or 1
+
+    if not base.textStyles then
+        local wildcard = OmniCC.db.profile.themes and OmniCC.db.profile.themes['**']
+        base.textStyles = wildcard and wildcard.textStyles and CopyTable(wildcard.textStyles) or {}
+    end
     for index = 1, #STYLE_ORDER do
         local key = STYLE_ORDER[index]
         local source = settings.styles[key]
         if source then
-            local target = base.styles[key]
+            local target = base.textStyles[key]
             if not target then
                 target = {}
-                base.styles[key] = target
+                base.textStyles[key] = target
             end
             target.r, target.g, target.b, target.a, target.scale =
                 source.r, source.g, source.b, source.a, source.scale
         end
     end
+    for _, key in ipairs({ "**", "days", "controlled" }) do
+        if not base.textStyles[key] then
+            base.textStyles[key] = { r = 1, g = 1, b = 1, a = 1, scale = 1 }
+        end
+    end
 
     ApplyBlacklist(self)
 
-    local OmniCC = _G.OmniCC
-    if OmniCC.Timer then
-        OmniCC.Timer:ForAll("UpdateShown")
-        OmniCC.Timer:ForAll("UpdateText", true)
-    end
     if OmniCC.Cooldown then
-        OmniCC.Cooldown:ForAll("UpdateOpacity")
+        OmniCC.Cooldown:ForAll("UpdateSettings", true)
+    end
+    if OmniCC.Display then
+        OmniCC.Display:ForAll("UpdateCooldownTextFont")
+        OmniCC.Display:ForAll("UpdateCooldownTextPositionSizeAndColor")
+        OmniCC.Display:ForAll("UpdateCooldownText")
     end
 end
 
@@ -199,7 +205,11 @@ end
 local function EffectValues()
     local values = {}
     local OmniCC = _G.OmniCC
-    if OmniCC and OmniCC.effects then
+    if OmniCC and OmniCC.FX and OmniCC.FX.All then
+        for id, effect in OmniCC.FX:All() do
+            values[effect.name or id] = id
+        end
+    elseif OmniCC and OmniCC.effects then
         for id, effect in pairs(OmniCC.effects) do
             values[effect.name or id] = id
         end
@@ -423,3 +433,18 @@ function OmniCCModule:GetOptions()
         },
     }
 end
+
+-- OmniCC 10 initializes its AceDB during ADDON_LOADED. Re-apply once it is
+-- ready so the QbUI preset also works when this module loads early.
+local applyFrame = CreateFrame("Frame")
+applyFrame:RegisterEvent("ADDON_LOADED")
+applyFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+applyFrame:SetScript("OnEvent", function(_, event, addonName)
+    if event == "PLAYER_ENTERING_WORLD" or addonName == "OmniCC" or addonName == ADDON_NAME then
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, function() OmniCCModule:Apply() end)
+        else
+            OmniCCModule:Apply()
+        end
+    end
+end)

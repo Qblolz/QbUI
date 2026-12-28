@@ -1,7 +1,7 @@
 ## Interface: 50400
 ## Title: QbUI: Nameplates
-## Notes: Scales the default nameplates
-## Version: 0.1.0
+## Notes: Switches the client to the new nameplate renderer and scales the nameplates
+## Version: 0.2.0
 ## Author: Qb
 ## Dependencies: QbUI
 ## X-Category: Interface Enhancements
