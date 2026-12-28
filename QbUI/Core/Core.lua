@@ -218,10 +218,22 @@ function QbUI:BuildOptions()
                             end
                         end,
                     },
+                    importLayout = {
+                        type = "execute",
+                        name = L["Import EditMode layout"],
+                        desc = L["Opens Blizzard's Import Layout dialog with the embedded QbUI layout string."],
+                        order = 4,
+                        width = "full",
+                        func = function()
+                            if ns.ShowLayoutImportDialog then
+                                ns.ShowLayoutImportDialog()
+                            end
+                        end,
+                    },
                     reset = {
                         type = "execute",
                         name = L["Reset module settings"],
-                        order = 4,
+                        order = 5,
                         width = "full",
                         func = function()
                             self:ResetAll()
@@ -285,6 +297,10 @@ function QbUI:OnChatCommand(input)
         end
         local scale = UIParent and UIParent:GetScale() or 0
         self:Print(string.format("Interface scale: %.3f", scale))
+    elseif input == "layout" then
+        if ns.ShowLayoutImportDialog then
+            ns.ShowLayoutImportDialog()
+        end
     else
         local ok, err = pcall(AceConfigDialog.Open, AceConfigDialog, ADDON_NAME)
         if not ok then
