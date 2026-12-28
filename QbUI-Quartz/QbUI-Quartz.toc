@@ -5,6 +5,7 @@
 ## Author: Qb
 ## Dependencies: QbUI, Quartz
 ## X-Category: Interface Enhancements
+## X-Sirus-Update: https://github.com/Qblolz/QbUI/tree/sirus_reborn/QbUI-Quartz
 
 Preset.lua
 Quartz.lua

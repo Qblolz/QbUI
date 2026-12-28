@@ -5,5 +5,6 @@
 ## Author: Qb
 ## Dependencies: QbUI, ButtonForge
 ## X-Category: Interface Enhancements
+## X-Sirus-Update: https://github.com/Qblolz/QbUI/tree/sirus_reborn/QbUI-ButtonForge
 
 ButtonForge.lua
