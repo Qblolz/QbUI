@@ -100,13 +100,13 @@ local function RestoreBaselinePoints()
 	end
 	for frame, points in pairs(baselinePoints) do
 		if frame and frame.ClearAllPoints and frame.SetPoint then
-			frame:ClearAllPoints()
+			BaseClearAllPoints(frame)
 			for index = 1, #points do
 				local point = points[index]
 				if point[2] then
-					frame:SetPoint(point[1], point[2], point[3], point[4], point[5])
+					BaseSetPoint(frame, point[1], point[2], point[3], point[4], point[5])
 				else
-					frame:SetPoint(point[1], point[4], point[5])
+					BaseSetPoint(frame, point[1], point[4], point[5])
 				end
 			end
 		end
@@ -126,6 +126,54 @@ local function GetClassicModule()
 		classicModule = ClassicUI:GetModule("ActionBars", true)
 	end
 	return classicModule
+end
+
+-- EditMode overrides SetPoint/ClearAllPoints/SetScale/Show/Hide/SetShown on
+-- Blizzard action bars. Calling those overrides from addon code can taint the
+-- protected bar and later cause ADDON_ACTION_BLOCKED (e.g. PetActionBarFrame:
+-- HideBase) when Blizzard updates the bar in combat. Always call the original
+-- metatable methods for Blizzard action bars instead.
+local function Base(frame, method, ...)
+	if not frame then
+		return
+	end
+	local mt = getmetatable(frame)
+	local index = mt and mt.__index
+	local fn = type(index) == "table" and index[method] or nil
+	if type(fn) ~= "function" then
+		fn = frame[method]
+	end
+	if type(fn) == "function" then
+		return fn(frame, ...)
+	end
+end
+
+local function BaseClearAllPoints(frame)
+	Base(frame, "ClearAllPoints")
+end
+
+local function BaseSetPoint(frame, ...)
+	Base(frame, "SetPoint", ...)
+end
+
+local function BaseSetScale(frame, scale)
+	Base(frame, "SetScale", scale)
+end
+
+local function BaseSetSize(frame, width, height)
+	Base(frame, "SetSize", width, height)
+end
+
+local function BaseShow(frame)
+	Base(frame, "Show")
+end
+
+local function BaseHide(frame)
+	Base(frame, "Hide")
+end
+
+local function BaseSetShown(frame, shown)
+	Base(frame, "SetShown", shown)
 end
 
 local function ForEachActionButton(func)
@@ -179,7 +227,7 @@ local function ApplyBarScale(scale)
 	for _, name in ipairs(BAR_NAMES) do
 		local bar = _G[name]
 		if bar and bar.SetScale then
-			bar:SetScale(scale)
+			BaseSetScale(bar, scale)
 		end
 	end
 end
@@ -258,8 +306,8 @@ end
 
 local function PlaceAbove(frame, anchor, x, y)
 	if frame and anchor then
-		frame:ClearAllPoints()
-		frame:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", x, y)
+		BaseClearAllPoints(frame)
+		BaseSetPoint(frame, "BOTTOMLEFT", anchor, "TOPLEFT", x, y)
 	end
 end
 
@@ -270,15 +318,15 @@ local function ApplyMovedLayout()
 	local right = _G.MultiBarRight
 
 	if left and bottomLeft then
-		left:ClearAllPoints()
-		left:SetSize(500, 38)
-		left:SetPoint("BOTTOMLEFT", bottomLeft, "TOPLEFT", 0, 7)
+		BaseClearAllPoints(left)
+		BaseSetSize(left, 500, 38)
+		BaseSetPoint(left, "BOTTOMLEFT", bottomLeft, "TOPLEFT", 0, 7)
 		LayoutHorizontalBar("MultiBarLeftButton", left)
 	end
 	if right and bottomRight then
-		right:ClearAllPoints()
-		right:SetSize(500, 38)
-		right:SetPoint("BOTTOMLEFT", bottomRight, "TOPLEFT", 0, 7)
+		BaseClearAllPoints(right)
+		BaseSetSize(right, 500, 38)
+		BaseSetPoint(right, "BOTTOMLEFT", bottomRight, "TOPLEFT", 0, 7)
 		LayoutHorizontalBar("MultiBarRightButton", right)
 	end
 
@@ -465,18 +513,18 @@ local function UpdateBfAWatchBars(large, scale, art)
 	local xp, rep = ShownWatchBars()
 
 	if xpBar then
-		xpBar:SetShown(xp and true or false)
+		BaseSetShown(xpBar, xp and true or false)
 		xpBar.pauseUpdates = not xp
 		if xpBar.ExhaustionTick then
-			xpBar.ExhaustionTick:SetShown(xp and true or false)
+			BaseSetShown(xpBar.ExhaustionTick, xp and true or false)
 		end
 	end
 	if repWatch then
-		repWatch:Hide()
+		BaseHide(repWatch)
 	end
 	HideClassicWatchArt()
 	if _G.MainMenuBarMaxLevelBar then
-		_G.MainMenuBarMaxLevelBar:Hide()
+		BaseHide(_G.MainMenuBarMaxLevelBar)
 	end
 
 	local name, reaction, minval, maxval, value = GetWatchedFactionInfo()
@@ -508,14 +556,14 @@ local function UpdateBfAWatchBars(large, scale, art)
 	local artLevel = (art and art.GetFrameLevel and art:GetFrameLevel()) or 1
 
 	if xpBar then
-		xpBar:SetFrameStrata("BACKGROUND")
-		xpBar:SetFrameLevel(math.max(0, artLevel - 1))
+		Base(xpBar, "SetFrameStrata", "BACKGROUND")
+		Base(xpBar, "SetFrameLevel", math.max(0, artLevel - 1))
 		if xpBar.OverlayFrame then
-			xpBar.OverlayFrame:SetFrameStrata("HIGH")
-			xpBar.OverlayFrame:SetFrameLevel(artLevel + 1)
+			Base(xpBar.OverlayFrame, "SetFrameStrata", "HIGH")
+			Base(xpBar.OverlayFrame, "SetFrameLevel", artLevel + 1)
 		end
 		if xpBar.ExhaustionTick then
-			xpBar.ExhaustionTick:SetFrameStrata("HIGH")
+			Base(xpBar.ExhaustionTick, "SetFrameStrata", "HIGH")
 		end
 	end
 	repBar:SetFrameStrata("BACKGROUND")
@@ -526,15 +574,21 @@ local function UpdateBfAWatchBars(large, scale, art)
 	if count == 1 then
 		local bar = xp and xpBar or repBar
 		if bar then
-			bar:ClearAllPoints()
-			bar:SetSize(large and 794 or 541, 16)
-			bar:SetPoint("LEFT", xpArt, "LEFT", 6, 0)
+			if bar == xpBar then
+				BaseClearAllPoints(bar)
+				BaseSetSize(bar, large and 794 or 541, 16)
+				BaseSetPoint(bar, "LEFT", xpArt, "LEFT", 6, 0)
+			else
+				bar:ClearAllPoints()
+				bar:SetSize(large and 794 or 541, 16)
+				bar:SetPoint("LEFT", xpArt, "LEFT", 6, 0)
+			end
 		end
 	else
 		if xpBar then
-			xpBar:ClearAllPoints()
-			xpBar:SetSize(large and 385 or 262, 16)
-			xpBar:SetPoint("LEFT", xpArt, "LEFT", 6, 0)
+			BaseClearAllPoints(xpBar)
+			BaseSetSize(xpBar, large and 385 or 262, 16)
+			BaseSetPoint(xpBar, "LEFT", xpArt, "LEFT", 6, 0)
 		end
 		repBar:ClearAllPoints()
 		repBar:SetSize(large and 385 or 253, 16)
@@ -559,12 +613,12 @@ local function ApplyBfAMicroMenu()
 	for _, name in ipairs(MICRO_BUTTONS) do
 		local button = _G[name]
 		if button then
-			button:ClearAllPoints()
+			BaseClearAllPoints(button)
 			if not previous then
 				-- 12 ClassicUI micro buttons fit from the right edge with -318.
-				button:SetPoint("BOTTOMRIGHT", _G.UIParent, "BOTTOMRIGHT", -318, 3)
+				BaseSetPoint(button, "BOTTOMRIGHT", _G.UIParent, "BOTTOMRIGHT", -318, 3)
 			else
-				button:SetPoint("BOTTOMRIGHT", previous, "BOTTOMRIGHT", 28.3, 0)
+				BaseSetPoint(button, "BOTTOMRIGHT", previous, "BOTTOMRIGHT", 28.3, 0)
 			end
 			previous = button
 		end
@@ -595,6 +649,9 @@ local function HookBagButton(button)
 		button.__qbuiKabBagHooked = true
 		if type(hooksecurefunc) == "function" and type(button.UpdateTextures) == "function" then
 			hooksecurefunc(button, "UpdateTextures", function()
+				if InCombat() then
+					return
+				end
 				if Module.settings and Module.settings.enabled ~= false and Module.settings.layout == "bfa" then
 					ApplyBfABags()
 				end
@@ -604,6 +661,9 @@ local function HookBagButton(button)
 end
 
 function ApplyBfABags()
+	if InCombat() then
+		return
+	end
 	local backpack = _G.MainMenuBarBackpackButton
 	if not backpack then
 		return
@@ -617,20 +677,20 @@ function ApplyBfABags()
 	local BACKPACK_Y = 66
 
 	HookBagButton(backpack)
-	backpack:SetScale(1)
-	backpack:SetSize(44, 38)
-	backpack:ClearAllPoints()
-	backpack:SetPoint("CENTER", _G.UIParent, "BOTTOMRIGHT", BACKPACK_X, BACKPACK_Y)
+	BaseSetScale(backpack, 1)
+	BaseSetSize(backpack, 44, 38)
+	BaseClearAllPoints(backpack)
+	BaseSetPoint(backpack, "CENTER", _G.UIParent, "BOTTOMRIGHT", BACKPACK_X, BACKPACK_Y)
 	HideBagNormal(backpack)
 
 	for index = 0, 3 do
 		local bag = _G["CharacterBag" .. index .. "Slot"]
 		if bag then
 			HookBagButton(bag)
-			bag:SetScale(1)
-			bag:SetSize(28, 28)
-			bag:ClearAllPoints()
-			bag:SetPoint("CENTER", _G.UIParent, "BOTTOMRIGHT", BAG_X[index + 1], BAG_Y)
+			BaseSetScale(bag, 1)
+			BaseSetSize(bag, 28, 28)
+			BaseClearAllPoints(bag)
+			BaseSetPoint(bag, "CENTER", _G.UIParent, "BOTTOMRIGHT", BAG_X[index + 1], BAG_Y)
 			HideBagNormal(bag)
 		end
 	end
@@ -643,32 +703,32 @@ local function ApplyBfABottomBars(yoffset)
 	local baseY = (yoffset or 0) + 47
 	local bottomLeft = _G.MultiBarBottomLeft
 	if bottomLeft then
-		bottomLeft:ClearAllPoints()
-		bottomLeft:SetSize(500, 38)
-		bottomLeft:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOM", -250, baseY)
+		BaseClearAllPoints(bottomLeft)
+		BaseSetSize(bottomLeft, 500, 38)
+		BaseSetPoint(bottomLeft, "BOTTOMLEFT", _G.UIParent, "BOTTOM", -250, baseY)
 	end
 
 	local bottomRight = _G.MultiBarBottomRight
 	if bottomRight and bottomRight:IsShown() then
-		bottomRight:ClearAllPoints()
-		bottomRight:SetSize(500, 38)
-		bottomRight:SetPoint("BOTTOMLEFT", _G.UIParent, "BOTTOM", -250, baseY + 42)
+		BaseClearAllPoints(bottomRight)
+		BaseSetSize(bottomRight, 500, 38)
+		BaseSetPoint(bottomRight, "BOTTOMLEFT", _G.UIParent, "BOTTOM", -250, baseY + 42)
 	end
 
 	local right = _G.MultiBarRight
 	local left = _G.MultiBarLeft
 	if right then
-		right:ClearAllPoints()
-		right:SetSize(38, 500)
-		right:SetPoint("TOPRIGHT", _G.UIParent, "RIGHT", -6, 250)
+		BaseClearAllPoints(right)
+		BaseSetSize(right, 38, 500)
+		BaseSetPoint(right, "TOPRIGHT", _G.UIParent, "RIGHT", -6, 250)
 	end
 	if left then
-		left:ClearAllPoints()
-		left:SetSize(38, 500)
+		BaseClearAllPoints(left)
+		BaseSetSize(left, 38, 500)
 		if right then
-			left:SetPoint("TOPRIGHT", right, "TOPLEFT", -6, 0)
+			BaseSetPoint(left, "TOPRIGHT", right, "TOPLEFT", -6, 0)
 		else
-			left:SetPoint("TOPRIGHT", _G.UIParent, "RIGHT", -49, 250)
+			BaseSetPoint(left, "TOPRIGHT", _G.UIParent, "RIGHT", -49, 250)
 		end
 	end
 end
@@ -692,23 +752,23 @@ local function ApplyBfALayout(scale, hideGryphons)
 
 	local page = _G.MainMenuBar and _G.MainMenuBar.ActionBarPageNumber
 	if page then
-		page:Hide()
+		BaseHide(page)
 	end
 	if _G.ActionBarUpButton then
-		_G.ActionBarUpButton:Hide()
+		BaseHide(_G.ActionBarUpButton)
 	end
 	if _G.ActionBarDownButton then
-		_G.ActionBarDownButton:Hide()
+		BaseHide(_G.ActionBarDownButton)
 	end
 	if _G.MainMenuBarPageNumber then
-		_G.MainMenuBarPageNumber:Hide()
+		BaseHide(_G.MainMenuBarPageNumber)
 	end
 
 	local yoffset = (xpBarArt and xpBarArt:IsShown()) and 16 or 0
 	local main = _G.MainMenuBar
 	if main then
-		main:ClearAllPoints()
-		main:SetPoint("BOTTOM", _G.UIParent, "BOTTOM", large and 110 or 254, yoffset)
+		BaseClearAllPoints(main)
+		BaseSetPoint(main, "BOTTOM", _G.UIParent, "BOTTOM", large and 110 or 254, yoffset)
 	end
 
 	ApplyBfABottomBars(yoffset)
@@ -728,16 +788,16 @@ local function ShowClassicMainArt()
 
 	local page = _G.MainMenuBar and _G.MainMenuBar.ActionBarPageNumber
 	if page then
-		page:Show()
+		BaseShow(page)
 	end
 	if _G.ActionBarUpButton then
-		_G.ActionBarUpButton:Show()
+		BaseShow(_G.ActionBarUpButton)
 	end
 	if _G.ActionBarDownButton then
-		_G.ActionBarDownButton:Show()
+		BaseShow(_G.ActionBarDownButton)
 	end
 	if _G.MainMenuBarPageNumber then
-		_G.MainMenuBarPageNumber:Show()
+		BaseShow(_G.MainMenuBarPageNumber)
 	end
 
 	if _G.MainMenuExpBar then
@@ -748,13 +808,13 @@ end
 local function ResetBagScales()
 	local backpack = _G.MainMenuBarBackpackButton
 	if backpack then
-		backpack:SetScale(1)
+		BaseSetScale(backpack, 1)
 		RestoreBagNormal(backpack)
 	end
 	for index = 0, 3 do
 		local bag = _G["CharacterBag" .. index .. "Slot"]
 		if bag then
-			bag:SetScale(1)
+			BaseSetScale(bag, 1)
 			RestoreBagNormal(bag)
 		end
 	end
@@ -776,30 +836,6 @@ local function CleanupBfAVisuals()
 	RestoreBaselinePoints()
 	ResetBagScales()
 	ShowClassicMainArt()
-end
-
--- EditMode repositions action bars on combat entry / pet-bar show-hide via
--- EditModeManagerFrame:UpdateBottomActionBarPositions() and
--- UpdateRightActionBarPositions(). Those functions only skip frames whose
--- EditMode systemInfo says they are no longer in the default position, so
--- ClassicUI/KActionBars custom anchors must be recorded through EditMode's own
--- UpdateSystemAnchorInfo(). Doing that through the Blizzard function (rather
--- than writing systemInfo or wrapping EditMode methods) keeps the EditMode
--- code untainted, so entering Edit Mode still works.
-local function SyncEditModeAnchors()
-	local manager = _G.EditModeManagerFrame
-	if not manager or type(manager.UpdateSystemAnchorInfo) ~= "function" then
-		return
-	end
-	if InCombat() then
-		return
-	end
-	for _, name in ipairs(BAR_FRAME_NAMES) do
-		local bar = _G[name]
-		if bar and bar.system and bar.systemInfo and bar.IsInitialized and bar:IsInitialized() then
-			pcall(manager.UpdateSystemAnchorInfo, manager, bar)
-		end
-	end
 end
 
 local function ApplyVisuals()
@@ -836,7 +872,6 @@ local function ApplyVisuals()
 	end
 
 	ApplyBarScale(scale)
-	SyncEditModeAnchors()
 end
 
 function Module:ReapplyFromClassic()
@@ -970,7 +1005,6 @@ function Module:Disable()
 	if classic and classic.Update then
 		pcall(classic.Update, classic)
 	end
-	SyncEditModeAnchors()
 	self.lastLayout = nil
 end
 
