@@ -1,4 +1,5 @@
 ## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Title: QbUI: KActionBars
 ## Notes: ClassicUI-compatible port of !KActionBars
 ## Version: 0.2.1

@@ -1,4 +1,5 @@
 ## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Title: QbUI: Aura Filter
 ## Notes: Filters target/focus buffs and debuffs
 ## Version: 0.1.0

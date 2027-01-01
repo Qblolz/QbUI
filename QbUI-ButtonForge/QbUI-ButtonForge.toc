@@ -1,4 +1,5 @@
 ## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Title: QbUI: ButtonForge
 ## Notes: Applies the Qb preset to ButtonForge (aligned with ClassicUI right action bars)
 ## Version: 0.1.0

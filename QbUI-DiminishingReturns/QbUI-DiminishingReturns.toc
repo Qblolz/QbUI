@@ -1,4 +1,5 @@
 ## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Title: QbUI: Diminishing Returns
 ## Notes: Applies the Qb DiminishingReturns preset
 ## Version: 0.1.0

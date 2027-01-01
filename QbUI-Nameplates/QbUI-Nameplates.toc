@@ -1,4 +1,5 @@
 ## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Title: QbUI: Nameplates
 ## Notes: Switches the client to the new nameplate renderer and scales the nameplates
 ## Version: 0.2.0

@@ -1,4 +1,5 @@
 ## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Title: QbUI: OmniCC
 ## Notes: Applies OmniCC cooldown text settings (configurable)
 ## Version: 0.1.0

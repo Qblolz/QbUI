@@ -1,4 +1,5 @@
 ## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Title: QbUI: Quartz
 ## Notes: Quartz preset applied from QbUI
 ## Version: 0.1.0
