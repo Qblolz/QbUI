@@ -6,6 +6,7 @@
 
 - `QbUI` — ядро и общие настройки.
 - `QbUI-AuraFilter` — фильтр баффов/дебаффов цели и фокуса.
+- `QbUI-BigAuras` — пресет BigAuras.
 - `QbUI-ButtonForge` — пресет ButtonForge.
 - `QbUI-DiminishingReturns` — пресет DiminishingReturns.
 - `QbUI-ElitePlayer` — оформление рамки игрока и цели/фокуса.
