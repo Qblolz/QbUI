@@ -198,33 +198,212 @@ local function GetAuraSpellID(extraA, extraB)
     return nil
 end
 
+-- Blizzard's TargetFrame_UpdateAuraPositions and anchor helpers write
+-- auraRows/spellbarAnchor onto the protected TargetFrame. Calling them or
+-- copying those fields from an insecure hook taints the target frame and
+-- makes later secure healthbar updates fail with ADDON_ACTION_BLOCKED.
+-- Keep the layout state on the addon side and only touch the unprotected
+-- aura frames themselves.
+local AURA_START_X = 5
+local AURA_START_Y = 9
+local AURAR_MIRRORED_START_Y = -6
+local AURA_OFFSET_Y = 3
+local LARGE_AURA_SIZE = 21
+local SMALL_AURA_SIZE = 17
+local layoutState = setmetatable({}, { __mode = "k" })
+
+local function GetLayoutState(frame)
+    local state = layoutState[frame]
+    if not state then
+        local buffsAnchor = CreateFrame("Frame", nil, UIParent)
+        buffsAnchor:Hide()
+        local debuffsAnchor = CreateFrame("Frame", nil, UIParent)
+        debuffsAnchor:Hide()
+        state = {
+            auraRows = 0,
+            spellbarAnchor = nil,
+            buffsAnchor = buffsAnchor,
+            debuffsAnchor = debuffsAnchor,
+        }
+        layoutState[frame] = state
+    end
+    return state
+end
+
+local function UpdateBuffAnchor(self, state, buffName, index, numDebuffs, anchorIndex, size, offsetX, offsetY, mirrorVertically)
+    local point, relativePoint, startY, auraOffsetY
+    if mirrorVertically then
+        point = "BOTTOM"
+        relativePoint = "TOP"
+        startY = AURAR_MIRRORED_START_Y
+        if self.threatNumericIndicator and self.threatNumericIndicator:IsShown() then
+            startY = startY + self.threatNumericIndicator:GetHeight()
+        end
+        if self.CategoryBox and self.CategoryBox:IsShown() then
+            startY = startY + self.CategoryBox:GetHeight() - 4
+        end
+        offsetY = -offsetY
+        auraOffsetY = -AURA_OFFSET_Y
+    else
+        point = "TOP"
+        relativePoint = "BOTTOM"
+        startY = AURA_START_Y
+        auraOffsetY = AURA_OFFSET_Y
+    end
+
+    local buff = _G[buffName .. index]
+    if not buff then
+        return
+    end
+    local buffsAnchor = state.buffsAnchor
+    if index == 1 then
+        if UnitIsFriend("player", self.unit) or numDebuffs == 0 then
+            buff:SetPoint(point .. "LEFT", self.TargetFrameContainer.FrameTexture, relativePoint .. "LEFT", AURA_START_X, startY)
+        else
+            buff:SetPoint(point .. "LEFT", state.debuffsAnchor, relativePoint .. "LEFT", 0, -offsetY)
+        end
+        buffsAnchor:SetPoint(point .. "LEFT", buff, point .. "LEFT", 0, 0)
+        buffsAnchor:SetPoint(relativePoint .. "LEFT", buff, relativePoint .. "LEFT", 0, -auraOffsetY)
+        state.spellbarAnchor = buff
+    elseif anchorIndex ~= (index - 1) then
+        buff:SetPoint(point .. "LEFT", _G[buffName .. anchorIndex], relativePoint .. "LEFT", 0, -offsetY)
+        buffsAnchor:SetPoint(relativePoint .. "LEFT", buff, relativePoint .. "LEFT", 0, -auraOffsetY)
+        state.spellbarAnchor = buff
+    else
+        buff:SetPoint(point .. "LEFT", _G[buffName .. anchorIndex], point .. "RIGHT", offsetX, 0)
+    end
+    buff:SetWidth(size)
+    buff:SetHeight(size)
+end
+
+local function UpdateDebuffAnchor(self, state, debuffName, index, numBuffs, anchorIndex, size, offsetX, offsetY, mirrorVertically)
+    local buff = _G[debuffName .. index]
+    if not buff then
+        return
+    end
+    local isFriend = UnitIsFriend("player", self.unit)
+    local point, relativePoint, startY, auraOffsetY
+    if mirrorVertically then
+        point = "BOTTOM"
+        relativePoint = "TOP"
+        startY = AURAR_MIRRORED_START_Y
+        if self.threatNumericIndicator and self.threatNumericIndicator:IsShown() then
+            startY = startY + self.threatNumericIndicator:GetHeight()
+        end
+        offsetY = -offsetY
+        auraOffsetY = -AURA_OFFSET_Y
+    else
+        point = "TOP"
+        relativePoint = "BOTTOM"
+        startY = AURA_START_Y
+        auraOffsetY = AURA_OFFSET_Y
+    end
+
+    local debuffsAnchor = state.debuffsAnchor
+    if index == 1 then
+        if isFriend and numBuffs > 0 then
+            buff:SetPoint(point .. "LEFT", state.buffsAnchor, relativePoint .. "LEFT", 0, -offsetY)
+        else
+            buff:SetPoint(point .. "LEFT", self.TargetFrameContainer.FrameTexture, relativePoint .. "LEFT", AURA_START_X, startY)
+        end
+        debuffsAnchor:SetPoint(point .. "LEFT", buff, point .. "LEFT", 0, 0)
+        debuffsAnchor:SetPoint(relativePoint .. "LEFT", buff, relativePoint .. "LEFT", 0, -auraOffsetY)
+        if isFriend or (not isFriend and numBuffs == 0) then
+            state.spellbarAnchor = buff
+        end
+    elseif anchorIndex ~= (index - 1) then
+        buff:SetPoint(point .. "LEFT", _G[debuffName .. anchorIndex], relativePoint .. "LEFT", 0, -offsetY)
+        debuffsAnchor:SetPoint(relativePoint .. "LEFT", buff, relativePoint .. "LEFT", 0, -auraOffsetY)
+        if isFriend or (not isFriend and numBuffs == 0) then
+            state.spellbarAnchor = buff
+        end
+    else
+        buff:SetPoint(point .. "LEFT", _G[debuffName .. (index - 1)], point .. "RIGHT", offsetX, 0)
+    end
+    buff:SetWidth(size)
+    buff:SetHeight(size)
+    local border = _G[debuffName .. index .. "Border"]
+    if border then
+        border:SetWidth(size + 2)
+        border:SetHeight(size + 2)
+    end
+end
+
+local function UpdateAuraPositions(self, state, auraName, numAuras, numOppositeAuras, largeAuraList, updateFunc, maxRowWidth, offsetX, mirrorAurasVertically)
+    local offsetY = AURA_OFFSET_Y
+    local rowWidth = 0
+    local firstBuffOnRow = 1
+    local numTotRows = _G.NUM_TOT_AURA_ROWS or FALLBACK_NUM_TOT_AURA_ROWS
+    local baseRowWidth = _G.AURA_ROW_WIDTH or FALLBACK_AURA_ROW_WIDTH
+    for i = 1, numAuras do
+        local size
+        if largeAuraList[i] then
+            size = LARGE_AURA_SIZE
+            offsetY = AURA_OFFSET_Y + AURA_OFFSET_Y
+        else
+            size = SMALL_AURA_SIZE
+        end
+        if i == 1 then
+            rowWidth = size
+            state.auraRows = state.auraRows + 1
+        else
+            rowWidth = rowWidth + size + offsetX
+        end
+        if rowWidth > maxRowWidth then
+            updateFunc(self, state, auraName, i, numOppositeAuras, firstBuffOnRow, size, offsetX, offsetY, mirrorAurasVertically)
+            rowWidth = size
+            state.auraRows = state.auraRows + 1
+            firstBuffOnRow = i
+            offsetY = AURA_OFFSET_Y
+            if state.auraRows > numTotRows then
+                maxRowWidth = baseRowWidth
+            end
+        else
+            updateFunc(self, state, auraName, i, numOppositeAuras, i - 1, size, offsetX, offsetY, mirrorAurasVertically)
+        end
+    end
+end
+
+local function UpdateSpellbarPosition(self, state, haveTargetOfTarget)
+    local bar = self.spellbar
+    if not bar or bar.boss then
+        return
+    end
+    local haveToT = self.haveToT
+    if haveToT == nil then
+        haveToT = haveTargetOfTarget
+    end
+    local useSpellbarAnchor = (not self.buffsOnTop)
+        and ((haveToT and state.auraRows > 2) or ((not haveToT) and state.auraRows > 0))
+    local relativeKey = useSpellbarAnchor and state.spellbarAnchor or self
+    if not relativeKey then
+        relativeKey = self
+    end
+    local pointX = useSpellbarAnchor and 18 or (self.smallSize and 38 or 43)
+    local pointY = useSpellbarAnchor and -10 or (self.smallSize and 3 or 5)
+    if (not useSpellbarAnchor) and haveToT then
+        pointY = self.smallSize and -48 or -46
+    end
+    bar:SetPoint("TOPLEFT", relativeKey, "BOTTOMLEFT", pointX, pointY)
+end
+
 -- Re-renders the aura frames with the configured blacklist. This runs after
 -- Blizzard's TargetFrame_UpdateAuras so the final layout/positions use only
 -- the auras that are not hidden.
 local function FilterAuras(self)
-    local frameSettings = GetFrameSettings(self)
-    if not frameSettings then
-        return
-    end
-
-    local filterBuffs = frameSettings.buffs ~= false
-    local filterDebuffs = frameSettings.debuffs ~= false
-    if not filterBuffs and not filterDebuffs then
-        return
-    end
-    if not Module.spellSet then
-        return
-    end
-    if type(TargetFrame_UpdateAuraPositions) ~= "function" then
-        return
-    end
-
     local selfName = self:GetName()
     if not selfName then
         return
     end
 
-    local spellSet = Module.spellSet
+    local frameSettings = GetFrameSettings(self)
+    local filterBuffs = true
+    local filterDebuffs = true
+    if frameSettings then
+        filterBuffs = frameSettings.buffs ~= false
+        filterDebuffs = frameSettings.debuffs ~= false
+    end
+    local spellSet = Module.spellSet or {}
     local maxBuffs = _G.MAX_TARGET_BUFFS or 32
     local maxDebuffs = _G.MAX_TARGET_DEBUFFS or 16
     local playerIsTarget = UnitIsUnit("player", self.unit)
@@ -443,11 +622,12 @@ local function FilterAuras(self)
         end
     end
 
-    self.auraRows = 0
+    local state = GetLayoutState(self)
+    state.auraRows = 0
+    state.spellbarAnchor = nil
 
     local haveTargetOfTarget = self.totFrame and self.totFrame:IsShown()
         and self.totFrame:GetParent() == self
-    self.spellbarAnchor = nil
 
     local auraRowWidth = _G.AURA_ROW_WIDTH or FALLBACK_AURA_ROW_WIDTH
     local totRowWidth = self.TOT_AURA_ROW_WIDTH or _G.TOT_AURA_ROW_WIDTH or FALLBACK_TOT_AURA_ROW_WIDTH
@@ -455,21 +635,14 @@ local function FilterAuras(self)
 
     local maxRowWidth = (haveTargetOfTarget and totRowWidth) or auraRowWidth
     local mirrorAurasVertically = self.buffsOnTop and true or false
-    if TargetFrame_UpdateBuffAnchor then
-        TargetFrame_UpdateAuraPositions(self, selfName .. "Buff", #buffs, #debuffs,
-            largeBuffList, TargetFrame_UpdateBuffAnchor, maxRowWidth, 3, mirrorAurasVertically)
-    end
+    UpdateAuraPositions(self, state, selfName .. "Buff", #buffs, #debuffs,
+        largeBuffList, UpdateBuffAnchor, maxRowWidth, 3, mirrorAurasVertically)
 
-    maxRowWidth = (haveTargetOfTarget and self.auraRows < numTotRows and totRowWidth)
+    maxRowWidth = (haveTargetOfTarget and state.auraRows < numTotRows and totRowWidth)
         or auraRowWidth
-    if TargetFrame_UpdateDebuffAnchor then
-        TargetFrame_UpdateAuraPositions(self, selfName .. "Debuff", #debuffs, #buffs,
-            largeDebuffList, TargetFrame_UpdateDebuffAnchor, maxRowWidth, 4, mirrorAurasVertically)
-    end
-
-    if self.spellbar and Target_Spellbar_AdjustPosition then
-        Target_Spellbar_AdjustPosition(self.spellbar)
-    end
+    UpdateAuraPositions(self, state, selfName .. "Debuff", #debuffs, #buffs,
+        largeDebuffList, UpdateDebuffAnchor, maxRowWidth, 4, mirrorAurasVertically)
+    UpdateSpellbarPosition(self, state, haveTargetOfTarget)
 end
 
 local function GetSortedSpellIDs(searchText)
@@ -820,15 +993,15 @@ local function InstallHook()
 end
 
 function Module:RefreshFrames()
-    if type(TargetFrame_UpdateAuras) ~= "function" then
+    if type(FilterAuras) ~= "function" then
         return
     end
     core:RunOutOfCombat(function()
         if _G.TargetFrame then
-            TargetFrame_UpdateAuras(_G.TargetFrame)
+            FilterAuras(_G.TargetFrame)
         end
         if _G.FocusFrame then
-            TargetFrame_UpdateAuras(_G.FocusFrame)
+            FilterAuras(_G.FocusFrame)
         end
     end)
 end
