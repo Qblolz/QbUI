@@ -13,6 +13,7 @@
 - `QbUI-JaxPartyCastbars` — пресет JaxPartyCastbars.
 - `QbUI-KActionBars` — панели действий в стиле ClassicUI.
 - `QbUI-Nameplates` — настройка неймплейтов.
+- `QbUI-OmniBar` — пресет OmniBar.
 - `QbUI-OmniCC` — пресет OmniCC.
 - `QbUI-Quartz` — пресет Quartz.
 - `QbUI-sArena` — пресет sArena Sirus Reborn.
