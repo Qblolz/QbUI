@@ -1,0 +1,12 @@
+## Interface: 50400
+## X-SIRUS-VERSION: 1
+## Title: QbUI: Afflicted
+## Notes: Applies the Qb Afflicted preset
+## Version: 0.1.0
+## Author: Qb
+## Dependencies: QbUI, Afflicted
+## X-Category: Interface Enhancements
+## X-Sirus-Update: https://github.com/Qblolz/QbUI/tree/sirus_reborn/QbUI-Afflicted
+
+Preset.lua
+Afflicted.lua
